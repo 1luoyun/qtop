@@ -423,7 +423,10 @@ def execute_shell_batch_commands(batch_system_commands, filenames, _file, _savep
             sys.exit(1)
         tempname = fin.name
         logging.debug("File state after subprocess call: %(fin)s" % {"fin": fin})
-    os.rename(tempname, filenames[_file])
+    # os.replace overwrites atomically on every platform; os.rename raises
+    # FileExistsError on Windows when the target already exists (watch mode
+    # regenerates the same scheduler output file every refresh).
+    os.replace(tempname, filenames[_file])
 
     return filenames[_file]
 
