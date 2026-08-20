@@ -87,6 +87,10 @@ def test_raw_mode_allows_watch_mode_without_terminal_attrs(monkeypatch):
     assert entered_context
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="termios is unavailable on Windows; the unexpected-fileno scenario cannot occur",
+)
 def test_raw_mode_does_not_swallow_unexpected_fileno_errors(monkeypatch):
     class BrokenFile:
         def fileno(self):

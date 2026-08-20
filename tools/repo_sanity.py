@@ -123,8 +123,12 @@ def tracked_files(root):
 
 
 def report_path(rel):
-    """Return a UTF-8-safe report spelling for a repository-relative path."""
-    return rel.encode("utf-8", "backslashreplace").decode("utf-8")
+    """Return a UTF-8-safe report spelling for a repository-relative path.
+
+    Separators are normalised to ``/`` so reports read identically on
+    Windows (where ``Path`` renders ``\\``) and POSIX platforms.
+    """
+    return rel.replace(os.sep, "/").encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def codepoint_label(ch):

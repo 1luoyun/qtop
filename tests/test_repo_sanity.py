@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 
@@ -35,6 +36,10 @@ def test_tracked_files_reports_git_command_failure(monkeypatch, tmp_path):
         repo_sanity.tracked_files(tmp_path)
 
 
+@pytest.mark.skipif(
+    sys.platform in ("win32", "darwin"),
+    reason="non-UTF-8 filename bytes are not representable on Windows/macOS filesystems",
+)
 def test_tracked_files_preserves_non_utf8_filename_bytes(monkeypatch, tmp_path):
     source = tmp_path / os.fsdecode(b"tracked-\xff.py")
     source.write_text('access = "user\u202e"\n', encoding="utf-8")

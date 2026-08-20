@@ -406,7 +406,13 @@ def execute_shell_batch_commands(batch_system_commands, filenames, _file, _savep
         # from the yaml file is executed with the rest of the line treated as
         # arguments, this enables shell=False, and keeps us from having
         # injected commands
-        command = subprocess.Popen(_batch_system_command.split(), stdout=fin, stderr=subprocess.PIPE)
+        try:
+            command = subprocess.Popen(_batch_system_command.split(), stdout=fin, stderr=subprocess.PIPE)
+        except FileNotFoundError:
+            # Windows portability: batch-system commands may be shell built-ins
+            # (e.g. `echo`) or POSIX-only binaries. Retry through the platform
+            # shell so qtopconf.yaml commands keep working on Windows too.
+            command = subprocess.Popen(_batch_system_command, shell=True, stdout=fin, stderr=subprocess.PIPE)
         error = command.communicate()[1]
         command.wait()
         if error:
@@ -440,23 +446,30 @@ def get_detail_of_name(account_jobs_table):
         users = " ".join([line[4] for line in account_jobs_table])
         passwd_command = extract_info.get("user_details_realtime") % users
         passwd_command = passwd_command.split()
+        try:
+            p = subprocess.Popen(passwd_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        except OSError:
+            logging.critical(
+                '\nCommand "%s" could not be found in your system. \nEither remove -G switch or modify the command in '
+                "qtopconf.yaml (value of key: %s).\nExiting..." % (colorize(passwd_command[0], color_func="Red_L"), "user_details_realtime")
+            )
+            sys.exit(0)
+        else:
+            output, err = p.communicate("something here")
+            if "No such file or directory" in err:
+                logging.warning("You have to set a proper command to get the passwd file in your %s file." % QTOPCONF_YAML)
+                logging.warning("Error returned by getent: %s\nCommand issued: %s" % (err, passwd_command))
     else:
-        passwd_command = extract_info.get("user_details_cache").split()
-        passwd_command[-1] = os.path.expandvars(passwd_command[-1])
-
-    try:
-        p = subprocess.Popen(passwd_command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
-    except OSError:
-        logging.critical(
-            '\nCommand "%s" could not be found in your system. \nEither remove -G switch or modify the command in '
-            "qtopconf.yaml (value of key: %s).\nExiting..." % (colorize(passwd_command[0], color_func="Red_L"), "user_details_realtime")
-        )
-        sys.exit(0)
-    else:
-        output, err = p.communicate("something here")
-        if "No such file or directory" in err:
-            logging.warning("You have to set a proper command to get the passwd file in your %s file." % QTOPCONF_YAML)
-            logging.warning("Error returned by getent: %s\nCommand issued: %s" % (err, passwd_command))
+        # Read the cached getent file directly instead of shelling out to
+        # `cat` (which does not exist on Windows). A missing cache file is
+        # only a warning, mirroring the previous `cat` stderr handling.
+        cache_path = os.path.expandvars(extract_info.get("user_details_cache").split()[-1])
+        try:
+            with open(cache_path, "r", encoding="utf-8", errors="replace") as cache_file:
+                output = cache_file.read()
+        except OSError as exc:
+            logging.warning("Could not read cached user details file %s: %s" % (cache_path, exc))
+            output = ""
 
     detail_of_name = dict()
     for line in output.split("\n"):
@@ -2552,8 +2565,8 @@ def main():
                 if args.ONLYSAVETOFILE:  # no display of qtop output, will exit
                     break
                 elif not args.WATCH:  # one-off display of qtop output, will exit afterwards (no --watch cmdline switch)
-                    cat_command = ["/bin/cat", output_fp]  # not clearing the screen beforehand is the intended behaviour here
-                    _ = subprocess.call(cat_command, stdout=stdout, stderr=stdout)
+                    with open(output_fp, "r", encoding="utf-8", errors="replace") as rendered_file:
+                        stdout.write(rendered_file.read())
                     break
                 else:  # --watch
                     if args.REPLAY:
