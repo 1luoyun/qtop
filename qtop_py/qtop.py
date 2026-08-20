@@ -893,6 +893,20 @@ def wait_for_keypress_or_autorefresh(viewport, FALLBACK_TERMSIZE, KEYPRESS_TIMEO
     """
     _read_char = "R"  # initial value, resets view position to beginning
 
+    if os.name == "nt":
+        # Windows has no select() on file objects; use msvcrt key polling.
+        import msvcrt
+
+        if msvcrt.kbhit():
+            return msvcrt.getwch()
+        time.sleep(KEYPRESS_TIMEOUT)
+        state = viewport.get_term_size()
+        viewport.set_term_size(*calculate_term_size(config, FALLBACK_TERMSIZE, viewport))
+        new_state = viewport.get_term_size()
+        _read_char = "\n" if (state == new_state) else "r"
+        logging.debug("Auto-advancing by pressing <Enter>")
+        return _read_char
+
     while sys.stdin in select.select([sys.stdin], [], [], KEYPRESS_TIMEOUT)[0]:
         _read_char = sys.stdin.read(1)
         if _read_char:
@@ -1886,14 +1900,15 @@ class TextDisplay(object):
         http://unix.stackexchange.com/questions/47407/cat-line-x-to-line-y-on-a-huge-file
         """
         temp_f = tempfile.NamedTemporaryFile(delete=False, suffix=".out", prefix="qtop_partview_%s_" % _timestr, dir=config["savepath"])
-        tail_command = ["tail", "-n+" + str(x), file]
-        head_command = ["head", "-n" + str(y - 1)]
-        f = open(temp_f.name, "w")
-        process_tail = subprocess.Popen(tail_command, stdout=subprocess.PIPE)
-        process_head = subprocess.Popen(head_command, stdin=process_tail.stdout, stdout=f)
-        process_tail.stdout.close()
-        _ = process_head.communicate()
-        f.close()
+        # Equivalent of `tail -n+x file | head -n(y-1)` using only Python file
+        # reads, so the watch view also works on platforms without tail/head
+        # (e.g. Windows).
+        with open(file, "r", encoding="utf-8", errors="replace") as src_file:
+            lines = src_file.readlines()
+        start = max(x - 1, 0)
+        stop = start + max(y - 1, 0)
+        with open(temp_f.name, "w", encoding="utf-8", errors="replace") as part_file:
+            part_file.writelines(lines[start:stop])
         return temp_f.name
 
     def print_mult_attr_line(self, print_char_start, print_char_stop, transposed_matrices, attr_lines, label, color_func=None, **kwargs):
@@ -2578,10 +2593,12 @@ def main():
                     else:
                         output_partview_fp = display.show_part_view(timestr, file=dynamic_config.get("output_fp", output_fp), x=viewport.v_start, y=viewport.v_term_size)
                         logging.debug("dynamic_config filename in main loop: %s" % dynamic_config.get("output_fp", output_fp))
-                    clear_command = ["/usr/bin/clear"]
-                    cat_command = ["/bin/cat", output_partview_fp]
-                    _ = subprocess.call(clear_command, stdout=stdout, stderr=stdout)
-                    _ = subprocess.call(cat_command, stdout=stdout, stderr=stdout)
+                    if os.name == "nt":
+                        os.system("cls")  # Windows console clear
+                    else:
+                        _ = subprocess.call(["/usr/bin/clear"], stdout=stdout, stderr=stdout)
+                    with open(output_partview_fp, "r", encoding="utf-8", errors="replace") as part_view_file:
+                        stdout.write(part_view_file.read())
 
                     read_char = wait_for_keypress_or_autorefresh(viewport, FALLBACK_TERMSIZE, int(args.WATCH) or KEYPRESS_TIMEOUT)
                     control_qtop(viewport, read_char, cluster, old_attrs, new_attrs)
